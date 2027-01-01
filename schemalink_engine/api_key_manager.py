@@ -29,6 +29,10 @@ class APIKeyManager:
             # GPT-4o series (stable, well-tested with SchemaLink)
             "gpt-4o":           "GPT-4o — well-tested with SchemaLink",
             "gpt-4o-mini":      "GPT-4o Mini — faster and cheaper",
+            # Local models on Ollama (OLLAMA_BASE_URL), no OpenAI key needed
+            "qwen3.5:35b":      "Qwen 3.5 35B — recommended for most extractions",
+            "qwen3.5:9b":       "Qwen 3.5 9B — smaller",
+            "qwen3.5:122b":     "Qwen 3.5 122B — larger and slower",
         }
     
     def _ensure_config_dir(self):

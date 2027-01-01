@@ -18,6 +18,7 @@ import time
 from werkzeug.utils import secure_filename
 from schemalink_engine.pipeline import run_extraction_pipeline
 from schemalink_engine.api_key_manager import APIKeyManager
+from schemalink_engine.utils.grounding import OAK_DB_BASE, OAK_DB_HEADERS
 
 # Configure matplotlib to use non-GUI backend to avoid threading issues
 import matplotlib
@@ -41,7 +42,13 @@ _OAK_S3_UNAVAILABLE = {
     'teddy', 'tgma', 'unimod', 'uniprotrdfs', 'vario', 'vsao',
 }
 
-_OAK_S3_BASE = 'https://s3.amazonaws.com/bbop-sqlite'
+DEFAULT_MODEL = 'qwen3.5:35b'
+
+DOWNLOAD_DIRECTORIES = {
+    'generated/prompts': 'Prompts',
+    'generated/response_formats': 'Response Formats',
+    'output': 'Output',
+}
 
 
 def _get_oak_data_dir() -> str:
@@ -103,13 +110,18 @@ def _ensure_oak_dbs(schema_yaml: str) -> list[str]:
             )
             continue
 
-        gz_url = f'{_OAK_S3_BASE}/{name}.db.gz'
+        gz_url = f'{OAK_DB_BASE}/{name}.db.gz'
         gz_path = db_path + '.gz'
+        part_path = db_path + '.part'
         try:
             messages.append(f'⬇️  Downloading OAK DB: {name}.db …')
-            urllib.request.urlretrieve(gz_url, gz_path)
-            with gzip.open(gz_path, 'rb') as f_in, open(db_path, 'wb') as f_out:
+            request_ = urllib.request.Request(gz_url, headers=OAK_DB_HEADERS)
+            with urllib.request.urlopen(request_, timeout=120) as f_in, open(gz_path, 'wb') as f_out:
                 shutil.copyfileobj(f_in, f_out)
+            with gzip.open(gz_path, 'rb') as f_in, open(part_path, 'wb') as f_out:
+                shutil.copyfileobj(f_in, f_out)
+            # Another request must never find half a database
+            os.replace(part_path, db_path)
             os.remove(gz_path)
             messages.append(f'✅ OAK DB ready: {name}.db')
         except Exception as exc:
@@ -118,7 +130,7 @@ def _ensure_oak_dbs(schema_yaml: str) -> list[str]:
                 f'grounding will be skipped for this ontology.'
             )
             # Clean up partial files
-            for p in (gz_path, db_path):
+            for p in (gz_path, part_path):
                 try:
                     if os.path.exists(p):
                         os.remove(p)
@@ -227,7 +239,7 @@ class WebConsole:
                 return self._execute_models_list(command_id)
             else:
                 return {"error": f"Unknown command type: {command_type}"}
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # ModelError is a SystemExit
             return {"error": str(e)}
     
     def _execute_extract(self, command_id, schema_path, text_path, **kwargs):
@@ -786,13 +798,7 @@ def list_files():
         files = []
         
         # Define the directories to scan
-        directories = [
-            ('generated/prompts', 'Prompts'),
-            ('generated/response_formats', 'Response Formats'),
-            ('output', 'Output')
-        ]
-        
-        for dir_path, dir_label in directories:
+        for dir_path, dir_label in DOWNLOAD_DIRECTORIES.items():
             if os.path.exists(dir_path):
                 for item in os.listdir(dir_path):
                     item_path = os.path.join(dir_path, item)
@@ -812,9 +818,13 @@ def list_files():
 
 @app.route('/engine/api/download/<path:filename>')
 def download_file(filename):
-    """Download a file"""
+    """Download one of the files listed by /engine/api/files, and nothing else"""
+    path = os.path.realpath(filename)
+    allowed = [os.path.realpath(directory) for directory in DOWNLOAD_DIRECTORIES]
+    if os.path.dirname(path) not in allowed or not os.path.isfile(path):
+        return jsonify({'error': 'File not found'}), 404
     try:
-        return send_file(filename, as_attachment=True)
+        return send_file(path, as_attachment=True)
     except Exception as e:
         return jsonify({'error': str(e)})
 
@@ -1009,10 +1019,9 @@ def v1_extract():
         add_dependencies = bool(data.get('add_dependencies', True))
         ground_mode = data.get('ground_mode', 'none')
         ground_threshold = data.get('ground_threshold', 7)
-        model_name = data.get('model', 'gpt-4o').strip()
-        allowed_models = {'gpt-4o', 'gpt-4o-mini'}
-        if model_name not in allowed_models:
-            model_name = 'gpt-4o'
+        model_name = str(data.get('model') or DEFAULT_MODEL).strip()
+        if model_name not in console.api_manager.available_models:
+            return jsonify({'success': False, 'error': f'Unknown model: {model_name}'}), 400
         console.api_manager.set_gpt_model(model_name)
 
         ground_entities = None
@@ -1121,8 +1130,8 @@ def v2_extract_stream():
               default: exact
             model:
               type: string
-              enum: [gpt-4o, gpt-4o-mini]
-              default: gpt-4o-mini
+              description: Any model of /engine/api/list-models.
+              default: qwen3.5:35b
     responses:
       200:
         description: Server-Sent Events stream. Each event is a JSON object.
@@ -1136,10 +1145,11 @@ def v2_extract_stream():
     add_deps       = bool(data.get('add_dependencies', True))
     add_guidelines = bool(data.get('add_guidelines', True))
     ground_mode    = data.get('ground_mode', 'exact')
-    model_name     = data.get('model', 'gpt-4o-mini').strip()
+    model_name     = str(data.get('model') or DEFAULT_MODEL).strip()
 
-    if model_name not in {'gpt-4o', 'gpt-4o-mini'}:
-        model_name = 'gpt-4o-mini'
+    # Never replace an unknown model with another one: it may be a paid one
+    if model_name not in console.api_manager.available_models:
+        return jsonify({'error': f'Unknown model: {model_name}'}), 400
 
     if not schema_yaml:
         return jsonify({'error': '"schema" field is required'}), 400
@@ -1159,6 +1169,7 @@ def v2_extract_stream():
 
         # ── 1. Create an isolated working directory ──────────────────────
         workdir = tempfile.mkdtemp(prefix='schemalink_v2_')
+        proc = None
         try:
             for subdir in ['generated/graphs', 'generated/prompts',
                            'generated/response_formats', 'output']:
@@ -1298,6 +1309,10 @@ def v2_extract_stream():
             }) + "\n\n"
 
         finally:
+            # The client may have left: do not keep the model busy for nobody
+            if proc and proc.poll() is None:
+                proc.kill()
+                proc.wait()
             # ── 6. Clean up the isolated workdir ─────────────────────────
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -1326,4 +1341,4 @@ if __name__ == '__main__':
     print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     
     # Run on port 15002 for production
-    app.run(debug=False, host='0.0.0.0', port=15002)
+    app.run(debug=False, host=os.environ.get('ENGINE_HOST', '0.0.0.0'), port=int(os.environ.get('ENGINE_PORT', 15002)))

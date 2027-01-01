@@ -1,6 +1,9 @@
 """Short step-by-step progress lines for the `schemalink extract` CLI."""
 
 import os
+import threading
+
+_lock = threading.Lock()
 
 _ne_header = False
 _re_header = False
@@ -28,8 +31,12 @@ def _label(item) -> str:
 
 def named_entity(class_name, extracted, grounded=None, did_ground=False) -> None:
     """Print extract + ground status for one named-entity class."""
-    if not enabled():
-        return
+    if enabled():
+        with _lock:  # classes end in parallel
+            _print_named_entity(class_name, extracted, grounded, did_ground)
+
+
+def _print_named_entity(class_name, extracted, grounded, did_ground) -> None:
     global _ne_header, _ne_i
     if not _ne_header:
         print("\n  Extracting and grounding Named Entities")
@@ -64,8 +71,12 @@ def named_entity(class_name, extracted, grounded=None, did_ground=False) -> None
 
 def relation(class_name, relations) -> None:
     """Print extract status for one relationship class."""
-    if not enabled():
-        return
+    if enabled():
+        with _lock:  # classes end in parallel
+            _print_relation(class_name, relations)
+
+
+def _print_relation(class_name, relations) -> None:
     global _re_header, _re_i
     if not _re_header:
         print("\n  Extracting relations")

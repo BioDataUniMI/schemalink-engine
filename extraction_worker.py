@@ -32,27 +32,22 @@ _workdir = os.getcwd()
 _project_root = os.path.dirname(os.path.abspath(__file__))
 os.chdir(_project_root)
 
-# Configure matplotlib to use non-GUI backend before any other import
-import matplotlib
-matplotlib.use('Agg')
-
 parser = argparse.ArgumentParser()
 parser.add_argument('schema_path')
 parser.add_argument('text_path')
 parser.add_argument('--add-dependencies', action='store_true')
 parser.add_argument('--add-guidelines', action='store_true')
 parser.add_argument('--ground-mode', default='exact')
-parser.add_argument('--model', default='gpt-4o-mini')
+parser.add_argument('--model', default='qwen3.5:35b')
 args = parser.parse_args()
 
-from schemalink_engine.api_key_manager import APIKeyManager
 from schemalink_engine.pipeline import run_extraction_pipeline
 
 # ── Step 3: switch back to isolated workdir for pipeline file I/O ────────────
 os.chdir(_workdir)
 
-api_manager = APIKeyManager()
-api_manager.set_gpt_model(args.model)
+# Per process, so that concurrent requests cannot change each other's model
+os.environ['SCHEMALINK_MODEL'] = args.model
 
 ground_entities = False
 if args.ground_mode and args.ground_mode != 'none':
@@ -69,4 +64,5 @@ run_extraction_pipeline(
     generate_prompts_only=False,
     json_schema=False,
     ground_entities=ground_entities,
+    draw_graphs=False,  # nobody sees them: this directory is deleted at the end
 )

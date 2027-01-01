@@ -48,6 +48,21 @@ schemalink api-key set sk-your-key-here
 > which source is being used. To use the key manager, unset the environment variable first:
 > `unset OPENAI_API_KEY`
 
+### Local Qwen models
+
+`qwen3.5:35b`, `qwen3.5:9b` and `qwen3.5:122b` run on an [Ollama](https://ollama.com) server and need no
+OpenAI key. Set `OLLAMA_BASE_URL` to the server root (default `http://127.0.0.1:11435`, the
+SSH tunnel described in the schemalink-api README).
+
+The server uses the model named in each request (default `qwen3.5:35b`) for every call and
+rejects unknown models. `ENGINE_HOST` and `ENGINE_PORT` change where it listens
+(default `0.0.0.0:15002`).
+
+Classes that do not depend on each other are extracted at the same time, up to
+`ENGINE_PARALLEL_REQUESTS` (default 4; 1 extracts them one by one). Inherited classes wait for
+their parent and relationships wait for all entities. To answer these requests together, Ollama
+needs `OLLAMA_NUM_PARALLEL=4`; otherwise it queues them and the extraction takes the same time.
+
 ---
 
 ## Quick Start

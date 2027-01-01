@@ -1,32 +1,10 @@
 import json
 import time
 from difflib import SequenceMatcher
-from openai import OpenAI
-from schemalink_engine.api_key_manager import APIKeyManager
+from schemalink_engine.llm import complete, relationship_model
 from schemalink_engine.utils.some_helper import get_class_info_for_prompt
 from schemalink_engine.utils import cli_progress
-
-# Initialize OpenAI client lazily
-client = None
-
-def get_openai_client():
-    global client
-    if client is None:
-        api_manager = APIKeyManager()
-        api_key = api_manager.get_api_key()
-        
-        if not api_key:
-            print("❌ No OpenAI API key found!")
-            print("💡 Set your API key using: schemalink api-key set <your-key>")
-            print("💡 Or set environment variable: export OPENAI_API_KEY=<your-key>")
-            exit(1)
-        
-        client = OpenAI(api_key=api_key)
-    return client
-
-def get_relationship_model() -> str:
-    """Return the model to use for relationship extraction."""
-    return APIKeyManager().get_relationship_model()
+from schemalink_engine.utils.parallel import in_order, run_by_dependency
 
 import json
 
@@ -388,13 +366,13 @@ def call_gpt_for_relationship_extraction(
     # Get curator identity or use default
     curator_identity = schema.get("curator_identity", "an expert annotator")
 
-    for class_name in two_dependency_classes.keys():
+    def extract_class(class_name):
         if class_name not in response_formats:
-            continue
+            return
 
         response_format = response_formats[class_name].get("responseFormat")
         if not response_format:
-            continue
+            return
 
         class_info = schema["classes"].get(class_name, {})
         attributes = class_info.get("attributes") or class_info.get("slot_usage", {})
@@ -428,7 +406,7 @@ def call_gpt_for_relationship_extraction(
             object_identifiers_raw = list(object_instances.values())[0] if object_instances else []
 
             if not subject_identifiers_raw or not object_identifiers_raw:
-                continue  # Skip if instances are missing
+                return  # Skip if instances are missing
             
             # Extract names from grounded entities (handle both string and dict formats)
             subject_identifiers = [
@@ -492,23 +470,22 @@ def call_gpt_for_relationship_extraction(
         }
 
         if generate_prompts_only:
-            continue  # 🚫 Do not call GPT in prompt-only mode
+            return  # 🚫 Do not call GPT in prompt-only mode
 
-        _re_model = get_relationship_model()
+        _re_model = relationship_model()
         print(f"TRACE:RE_START:{class_name}:{json.dumps({'model': _re_model})}")
         _re_t0 = time.perf_counter()
         _re_prompt_tokens = 0
         _re_completion_tokens = 0
         _final_relations = []
         try:
-            schema_response = get_openai_client().chat.completions.create(
+            schema_response = complete(
                 model=_re_model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                response_format=response_format,
-                temperature=0
+                response_format=response_format
             )
             _re_elapsed_ms = int((time.perf_counter() - _re_t0) * 1000)
             if schema_response.usage:
@@ -554,6 +531,11 @@ def call_gpt_for_relationship_extraction(
         finally:
             _re_total_ms = int((time.perf_counter() - _re_t0) * 1000)
             print(f"TRACE:RE_DONE:{class_name}:{json.dumps({'items': _final_relations, 'total_ms': _re_total_ms, 'prompt_tokens': _re_prompt_tokens, 'completion_tokens': _re_completion_tokens})}")
+
+    # Relationships need the entities, which are ready, but not each other
+    run_by_dependency(two_dependency_classes, extract_class)
+    combined_responses = in_order(combined_responses, two_dependency_classes)
+    generated_prompts = in_order(generated_prompts, two_dependency_classes)
 
     # Save outputs
     if not generate_prompts_only:
@@ -602,13 +584,13 @@ def call_gpt_for_relationship_extraction_without_dependencies(
     # Get curator identity or use default
     curator_identity = schema.get("curator_identity", "an expert annotator")
 
-    for class_name in two_dependency_classes.keys():
+    def extract_class(class_name):
         if class_name not in response_formats:
-            continue
+            return
 
         response_format = response_formats[class_name].get("responseFormat")
         if not response_format:
-            continue
+            return
 
         class_info = schema["classes"].get(class_name, {})
         attributes = class_info.get("attributes") or class_info.get("slot_usage", {})
@@ -693,17 +675,16 @@ def call_gpt_for_relationship_extraction_without_dependencies(
         }
 
         if generate_prompts_only:
-            continue  # 🚫 Do not call GPT in prompt-only mode
+            return  # 🚫 Do not call GPT in prompt-only mode
 
         try:
-            schema_response = get_openai_client().chat.completions.create(
-                model=get_relationship_model(),
+            schema_response = complete(
+                model=relationship_model(),
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                response_format=response_format,
-                temperature=0
+                response_format=response_format
             )
             response_payload = json.loads(schema_response.choices[0].message.content)
             response_payload = _restore_missing_predicates(
@@ -734,6 +715,11 @@ def call_gpt_for_relationship_extraction_without_dependencies(
             combined_responses[class_name] = response_payload
         except Exception as e:
             print(f"❌ Error processing {class_name}: {e}")
+
+    # Relationships need the entities, which are ready, but not each other
+    run_by_dependency(two_dependency_classes, extract_class)
+    combined_responses = in_order(combined_responses, two_dependency_classes)
+    generated_prompts = in_order(generated_prompts, two_dependency_classes)
 
     # Save all outputs
     if not generate_prompts_only:

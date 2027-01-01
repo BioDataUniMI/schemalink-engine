@@ -1,28 +1,10 @@
 import json
 import time
-from openai import OpenAI
 import re
 import os
-from schemalink_engine.api_key_manager import APIKeyManager
+from schemalink_engine.llm import complete, selected_model
 from schemalink_engine.utils import cli_progress
-
-# Initialize OpenAI client lazily
-client = None
-
-def get_openai_client():
-    global client
-    if client is None:
-        api_manager = APIKeyManager()
-        api_key = api_manager.get_api_key()
-        
-        if not api_key:
-            print("❌ No OpenAI API key found!")
-            print("💡 Set your API key using: schemalink api-key set <your-key>")
-            print("💡 Or set environment variable: export OPENAI_API_KEY=<your-key>")
-            exit(1)
-        
-        client = OpenAI(api_key=api_key)
-    return client
+from schemalink_engine.utils.parallel import in_order, run_by_dependency
 
 def _get_lookup_path(filename):
     """Find a lookup table file without requiring it to exist."""
@@ -131,7 +113,7 @@ def process_named_entity_classes(
     curator_identity = schema.get("curator_identity", "an expert annotator")
     
     # Process each named entity class
-    for class_name, details in named_entity_classes.items():
+    def extract_class(class_name):
           class_info = schema["classes"].get(class_name, {})
 
           # Resolve abstract parent (if any) and inherit annotations from it
@@ -254,15 +236,15 @@ def process_named_entity_classes(
             else:
                 # No attribute prompts if no attributes
                 generated_prompts[class_name] = {"schema_prompt": schema_prompt}
-            continue  # ✅ Skip the rest of the loop for this class
+            return  # ✅ Skip the rest for this class
           if schema_response_format:
-              _ne_model = "gpt-4o-2024-08-06"
+              _ne_model = selected_model()
               print(f"TRACE:NE_START:{_trace_key}:{json.dumps({'model': _ne_model})}")
               _ne_t0 = time.perf_counter()
               _ne_prompt_tokens = 0
               _ne_completion_tokens = 0
               try:
-                  schema_response = get_openai_client().chat.completions.create(
+                  schema_response = complete(
                       model=_ne_model,
                       messages=[
                           {"role": "system", "content": f"{system_prompt}"},
@@ -273,8 +255,7 @@ def process_named_entity_classes(
                                       """
                           }
                       ],
-                      response_format={"type": "json_schema", "json_schema": schema_response_format["json_schema"]},
-                      temperature=0
+                      response_format={"type": "json_schema", "json_schema": schema_response_format["json_schema"]}
                   )
                   _ne_elapsed_ms = int((time.perf_counter() - _ne_t0) * 1000)
                   if schema_response.usage:
@@ -348,14 +329,12 @@ def process_named_entity_classes(
                      if extracted_labels:
                        # Replace the placeholder with actual extracted labels
                        full_attr_prompt = attribute_prompt.replace("{extracted_labels}", ', '.join(str(e) for e in extracted_labels))
-                       attribute_response = get_openai_client().chat.completions.create(
-                           model="gpt-4o-2024-08-06",
+                       attribute_response = complete(
                            messages=[
                                {"role": "system", "content": full_attr_prompt},
                                {"role": "user", "content": f"Text:\n{text}"}
                            ],
-                           response_format={"type": "json_schema", "json_schema": attribute_response_format["json_schema"]},
-                           temperature=0
+                           response_format={"type": "json_schema", "json_schema": attribute_response_format["json_schema"]}
                        )
                        combined_responses[class_name]["attributeResponse"] = json.loads(attribute_response.choices[0].message.content)
                        print(f"TRACE:NE_ATTRS:{_trace_key}:{json.dumps(combined_responses[class_name]['attributeResponse'])}")
@@ -372,7 +351,12 @@ def process_named_entity_classes(
                   generated_prompts[class_name] = {"schema_prompt": schema_prompt, "attribute_prompt": attribute_prompt}
           else:
               generated_prompts[class_name] = {"schema_prompt": schema_prompt}
-        
+
+    # These classes do not depend on each other
+    run_by_dependency(named_entity_classes, extract_class)
+    combined_responses = in_order(combined_responses, named_entity_classes)
+    generated_prompts = in_order(generated_prompts, named_entity_classes)
+
     # Save responses and prompts
     with open(output_responses_path, "w") as output_file:
         json.dump(combined_responses, output_file, indent=4)

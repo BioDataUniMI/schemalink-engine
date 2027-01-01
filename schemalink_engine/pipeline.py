@@ -2,7 +2,6 @@
 
 from schemalink_engine.schema_convertor import yaml_to_json
 from schemalink_engine.utils.generate_dependencies import generate_dependencies
-from schemalink_engine.utils.dag_generator import draw_dependency_graph
 from schemalink_engine.utils.extract_named_entity_classes import extract_named_entity_classes
 from schemalink_engine.utils.generate_named_entity_response_formats import generate_named_entity_response_formats
 from schemalink_engine.utils.process_named_entities import process_named_entity_classes
@@ -56,8 +55,11 @@ def _ensure_working_dirs():
                 f.write("")
 
 
-def run_extraction_pipeline(schema_path, text_path, with_dependencies=True, add_guidelines=False, selected_classes=None,show_prompts=False,show_results=False,generate_prompts_only=False,json_schema=False, ground_entities=None):
+def run_extraction_pipeline(schema_path, text_path, with_dependencies=True, add_guidelines=False, selected_classes=None,show_prompts=False,show_results=False,generate_prompts_only=False,json_schema=False, ground_entities=None, draw_graphs=True):
     _ensure_working_dirs()
+    if draw_graphs:
+        # Imported here because the plotting library is slow to load
+        from schemalink_engine.utils.dag_generator import draw_dependency_graph
     # Emit META trace so the frontend knows model, text length, and pipeline start time
     try:
         _meta_text_len = 0
@@ -102,13 +104,14 @@ def run_extraction_pipeline(schema_path, text_path, with_dependencies=True, add_
           generate_dependencies()
 
           # 3. Draw DAG graph
-          draw_dependency_graph(
-              "generated/class_dependencies.json",
-              "generated/graphs/class_dependency_graph.png"
-          )
-          print("**Step 2:")
-          print("✅ DAG1: Initial dependency structure - Raw dependency graph from schema.yaml")
-          print("✅ Dependency graph successfully generated and saved in generated/graphs/class_dependency_graph.png")
+          if draw_graphs:
+              draw_dependency_graph(
+                  "generated/class_dependencies.json",
+                  "generated/graphs/class_dependency_graph.png"
+              )
+              print("**Step 2:")
+              print("✅ DAG1: Initial dependency structure - Raw dependency graph from schema.yaml")
+              print("✅ Dependency graph successfully generated and saved in generated/graphs/class_dependency_graph.png")
       
           print("🔃 Reordering classes based on dependency graph...")
 
@@ -226,12 +229,13 @@ def run_extraction_pipeline(schema_path, text_path, with_dependencies=True, add_
 
 
       # 8. Draw second DAG graph after pruning
-      draw_dependency_graph(
-          "generated/class_dependencies.json",
-          "generated/graphs/class_dependency_graph2.png"
-      )
-      print("✅ DAG2: Dependency graph after removing classes with no instances")
-      print("✅ Second dependency graph (after pruning) saved to 'generated/graphs/class_dependency_graph2.png'")
+      if draw_graphs:
+          draw_dependency_graph(
+              "generated/class_dependencies.json",
+              "generated/graphs/class_dependency_graph2.png"
+          )
+          print("✅ DAG2: Dependency graph after removing classes with no instances")
+          print("✅ Second dependency graph (after pruning) saved to 'generated/graphs/class_dependency_graph2.png'")
 
       # 9. Generate response formats for inherited classes
       generate_inherited_response_formats(
@@ -265,12 +269,13 @@ def run_extraction_pipeline(schema_path, text_path, with_dependencies=True, add_
       print("✅ Inherited entity processing completed.")
 
       # 10. Draw third DAG graph before relation extraction
-      draw_dependency_graph(
-          "generated/class_dependencies.json",
-          "generated/graphs/class_dependency_graph3.png"
-      )
-      print("✅ DAG3: Final dependency structure after all named entity and inherited class processing")
-      print("✅ Final DAG (pre-Relation Extraction) saved to 'generated/graphs/class_dependency_graph3.png'")
+      if draw_graphs:
+          draw_dependency_graph(
+              "generated/class_dependencies.json",
+              "generated/graphs/class_dependency_graph3.png"
+          )
+          print("✅ DAG3: Final dependency structure after all named entity and inherited class processing")
+          print("✅ Final DAG (pre-Relation Extraction) saved to 'generated/graphs/class_dependency_graph3.png'")
 
 
       # 11. Merge rename targets before relationship extraction

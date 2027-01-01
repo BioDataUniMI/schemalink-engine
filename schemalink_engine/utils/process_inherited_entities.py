@@ -1,27 +1,10 @@
 import os
 import json
 import re
-from openai import OpenAI
-from schemalink_engine.api_key_manager import APIKeyManager
+import time
+from schemalink_engine.llm import complete, selected_model
 from schemalink_engine.utils import cli_progress
-
-# Initialize OpenAI client lazily
-client = None
-
-def get_openai_client():
-    global client
-    if client is None:
-        api_manager = APIKeyManager()
-        api_key = api_manager.get_api_key()
-        
-        if not api_key:
-            print("❌ No OpenAI API key found!")
-            print("💡 Set your API key using: schemalink api-key set <your-key>")
-            print("💡 Or set environment variable: export OPENAI_API_KEY=<your-key>")
-            exit(1)
-        
-        client = OpenAI(api_key=api_key)
-    return client
+from schemalink_engine.utils.parallel import in_order, run_by_dependency
 
 # Load reference tables
 def load_reference_table(path):
@@ -204,7 +187,8 @@ def process_inherited_entity_classes(
         return
 
     else:
-      for child_class, parent_class in single_dependency_classes.items():
+      def extract_class(child_class):
+        parent_class = single_dependency_classes[child_class]
         print(f"\n🔹 Processing {child_class} (inherits from {parent_class})")
 
         child_info = schema["classes"].get(child_class, {})
@@ -219,18 +203,18 @@ def process_inherited_entity_classes(
         parent_response = responses.get(parent_class)
         if parent_response is None or not isinstance(parent_response, dict):
             print(f"⚠️ No valid response for {parent_class}. Skipping {child_class}.")
-            continue
+            return
         
         # Get schemaResponse, handle None case
         schema_response = parent_response.get("schemaResponse")
         if schema_response is None or not isinstance(schema_response, dict):
             print(f"⚠️ No valid schemaResponse for {parent_class}. Skipping {child_class}.")
-            continue
+            return
         
         parent_instances = schema_response.get("mentions", [])
         if not parent_instances:
             print(f"⚠️ No instances for {parent_class}. Skipping {child_class}.")
-            continue
+            return
         
         # Build prompts
         examples = child_info.get("annotations", {}).get("prompt.examples", "")
@@ -319,15 +303,15 @@ def process_inherited_entity_classes(
         attribute_format = response_formats.get(child_class, {}).get("attributeResponseFormat", {}).get("json_schema")
 
         if schema_format:
+            started = time.perf_counter()
+            print(f"TRACE:NE_START:{child_class}:{json.dumps({'model': selected_model()})}")
             try:
-                schema_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                schema_response = complete(
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": schema_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": schema_format}
                 )
                 schema_response_json = json.loads(schema_response.choices[0].message.content)
                 extracted_labels = list(schema_response_json.values())[0]
@@ -386,29 +370,27 @@ def process_inherited_entity_classes(
 
             except Exception as e:
                 print(f"❌ GPT error (schema prompt) for {child_class}: {e}")
+            finally:
+                total_ms = int((time.perf_counter() - started) * 1000)
+                print(f"TRACE:NE_DONE:{child_class}:{json.dumps({'items': list(extracted_labels), 'total_ms': total_ms})}")
 
         # Attribute extraction (only if there are non-identifier attributes)
         if attribute_format and extracted_labels and attribute_prompt:
             try:
                 # Replace the placeholder with actual extracted labels
                 full_attr_prompt = attribute_prompt.replace("{extracted_labels}", ', '.join(str(label) for label in extracted_labels))
-                attribute_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                attribute_response = complete(
                     messages=[
                         {"role": "system", "content": full_attr_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": attribute_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": attribute_format}
                 )
 
                 combined_responses[child_class]["attributeResponse"] = json.loads(attribute_response.choices[0].message.content)
             except Exception as e:
                 print(f"❌ GPT error (attribute prompt) for {child_class}: {e}")
 
-        # Save
-        with open(output_responses_path, "w") as out:
-            json.dump(combined_responses, out, indent=4)
         # Only save attribute prompts if there are non-identifier attributes
         if attribute_prompt:
             # If we're doing actual extraction (not just generating prompts), save the prompt with replaced values
@@ -427,8 +409,14 @@ def process_inherited_entity_classes(
             generated_prompts[child_class] = {
                 "schema_prompt": schema_prompt
             }
-        with open(prompts_save_path, "w") as out:
-            json.dump(generated_prompts, out, indent=4)
+
+      # A class needs the entities of its parent, which may be inherited too
+      order = [*responses, *single_dependency_classes]
+      run_by_dependency(single_dependency_classes, extract_class, depends_on=single_dependency_classes)
+      with open(output_responses_path, "w") as out:
+          json.dump(in_order(combined_responses, order), out, indent=4)
+      with open(prompts_save_path, "w") as out:
+          json.dump(in_order(generated_prompts, single_dependency_classes), out, indent=4)
 
     print(f"\n✅ All inherited prompts saved to {prompts_save_path}")
 
@@ -462,7 +450,8 @@ def process_inherited_entity_classes_without_dep(
     # Get curator identity or use default
     curator_identity = schema.get("curator_identity", "an expert annotator")
 
-    for child_class, parent_class in single_dependency_classes.items():
+    def extract_class(child_class):
+        parent_class = single_dependency_classes[child_class]
         print(f"\n🔹 Processing {child_class} (inherits from {parent_class})")
 
         child_info = schema["classes"].get(child_class, {})
@@ -552,7 +541,7 @@ def process_inherited_entity_classes_without_dep(
                 generated_prompts[child_class] = {
                     "schema_prompt": final_schema_prompt
                 }
-            continue
+            return
 
         # 🔄 Runtime Extraction
         schema_format = response_formats.get(child_class, {}).get("schemaResponseFormat", {}).get("json_schema")
@@ -560,15 +549,15 @@ def process_inherited_entity_classes_without_dep(
         extracted_labels = []
 
         if schema_format:
+            started = time.perf_counter()
+            print(f"TRACE:NE_START:{child_class}:{json.dumps({'model': selected_model()})}")
             try:
-                schema_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                schema_response = complete(
                     messages=[
                         {"role": "system", "content": final_schema_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": schema_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": schema_format}
                 )
                 schema_response_json = json.loads(schema_response.choices[0].message.content)
                 extracted_labels = list(schema_response_json.values())[0]
@@ -628,6 +617,9 @@ def process_inherited_entity_classes_without_dep(
 
             except Exception as e:
                 print(f"❌ GPT error (schema prompt) for {child_class}: {e}")
+            finally:
+                total_ms = int((time.perf_counter() - started) * 1000)
+                print(f"TRACE:NE_DONE:{child_class}:{json.dumps({'items': list(extracted_labels), 'total_ms': total_ms})}")
 
         # 🔄 Attributes (only if there are non-identifier attributes)
         if attribute_format and extracted_labels and attribute_prompt:
@@ -642,14 +634,12 @@ def process_inherited_entity_classes_without_dep(
                 
                 label_texts = [get_label_text(label) for label in extracted_labels]
                 full_attr_prompt = attribute_prompt.replace("{extracted_labels}", ', '.join(label_texts))
-                attribute_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                attribute_response = complete(
                     messages=[
                         {"role": "system", "content": full_attr_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": attribute_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": attribute_format}
                 )
                 combined_responses[child_class]["attributeResponse"] = json.loads(attribute_response.choices[0].message.content)
             except Exception as e:
@@ -673,6 +663,11 @@ def process_inherited_entity_classes_without_dep(
             generated_prompts[child_class] = {
                 "schema_prompt": final_schema_prompt
             }
+
+    # Here the prompts do not contain the entities of the parent
+    run_by_dependency(single_dependency_classes, extract_class)
+    combined_responses = in_order(combined_responses, single_dependency_classes)
+    generated_prompts = in_order(generated_prompts, single_dependency_classes)
 
     # Save outputs
     if generate_prompts_only:

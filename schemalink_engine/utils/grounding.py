@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import sqlite3
+import threading
 import logging
 from difflib import SequenceMatcher
 from typing import Optional
@@ -15,7 +16,10 @@ logging.getLogger("root").setLevel(logging.ERROR)
 # OAK database setup helpers
 # ---------------------------------------------------------------------------
 
-_OAK_S3_BASE = 'https://s3.amazonaws.com/bbop-sqlite'
+# Where OAK publishes its SQLite databases (the bbop-sqlite S3 bucket is closed).
+# The site rejects Python's default User-Agent.
+OAK_DB_BASE = os.environ.get('OAKLIB_SEMSQL_SQLITE_URL_BASE', 'https://semanticsql.berkeleybop.io')
+OAK_DB_HEADERS = {'User-Agent': 'oaklib'}
 
 # Ontologies known to be unavailable on the bbop-sqlite S3 bucket.
 _OAK_S3_UNAVAILABLE = {
@@ -116,12 +120,12 @@ def ensure_oak_databases(schema_path: str) -> None:
     print()
 
     for name in missing:
-        gz_url = f'{_OAK_S3_BASE}/{name}.db.gz'
+        gz_url = f'{OAK_DB_BASE}/{name}.db.gz'
         db_path = os.path.join(oak_dir, f'{name}.db')
         gz_path = db_path + '.gz'
 
         try:
-            response = requests.get(gz_url, stream=True, timeout=120)
+            response = requests.get(gz_url, headers=OAK_DB_HEADERS, stream=True, timeout=120)
             response.raise_for_status()
             total_bytes = int(response.headers.get('content-length', 0))
 
@@ -192,7 +196,7 @@ except Exception as e:
 
 # Direct SQLite grounding — used when OAK is unavailable but .db files exist.
 # Queries rdfs_label_statement in OAK-format SQLite databases using built-in sqlite3.
-_SQLITE_DB_CACHE: dict = {}  # ontology_name -> sqlite3.Connection | None
+_SQLITE_DB_CACHE: dict = {}  # (thread, ontology_name) -> sqlite3.Connection | None
 
 def _get_sqlite_db_paths():
     """Return candidate directories containing OAK SQLite .db files."""
@@ -208,18 +212,20 @@ def _get_sqlite_db_paths():
 
 def _get_sqlite_conn(ontology_name: str):
     """Return a cached sqlite3.Connection for the given ontology, or None."""
-    if ontology_name in _SQLITE_DB_CACHE:
-        return _SQLITE_DB_CACHE[ontology_name]
+    # Classes are grounded in parallel: a connection for each thread
+    key = (threading.get_ident(), ontology_name)
+    if key in _SQLITE_DB_CACHE:
+        return _SQLITE_DB_CACHE[key]
     for d in _get_sqlite_db_paths():
         db_path = os.path.join(d, f"{ontology_name}.db")
         if os.path.exists(db_path):
             try:
                 conn = sqlite3.connect(db_path, check_same_thread=False)
-                _SQLITE_DB_CACHE[ontology_name] = conn
+                _SQLITE_DB_CACHE[key] = conn
                 return conn
             except Exception:
                 pass
-    _SQLITE_DB_CACHE[ontology_name] = None
+    _SQLITE_DB_CACHE[key] = None
     return None
 
 def _entity_name_variants(entity_name: str) -> list:
@@ -291,7 +297,9 @@ def _ground_with_sqlite(entity_name: str, ontology_name: str) -> Optional[str]:
         raw_id = rows[0][0]
         if ":" in raw_id:
             prefix, local = raw_id.split(":", 1)
-            raw_id = f"{prefix.upper()}:{local}"
+            # Only fix all-lowercase prefixes: the ontology writes others, such as
+            # NCBITaxon, in mixed case
+            raw_id = f"{prefix.upper() if prefix.islower() else prefix}:{local}"
         return raw_id
     except Exception:
         return None
@@ -847,6 +855,19 @@ class GroundingManager:
                         all_ids.update(ids)
                 if all_ids and not entity_id:
                     entity_id = next(iter(all_ids))  # primary id (first in set)
+
+            # An ontology without its lookup table would lose every entity:
+            # look for the exact name in its SQLite database instead.
+            if not entity_id and self.mode == 'exact':
+                for annotator in annotator_values:
+                    if not annotator.startswith("sqlite:obo:"):
+                        continue
+                    ontology_name = annotator.replace("sqlite:obo:", "")
+                    if self._load_lookup_table(ontology_name):
+                        continue
+                    entity_id = _ground_with_sqlite(entity_name, ontology_name)
+                    if entity_id:
+                        break
             
             if entity_id:
                 # Create grounded entity dict with all ids
