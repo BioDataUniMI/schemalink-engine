@@ -15,7 +15,10 @@ logging.getLogger("root").setLevel(logging.ERROR)
 # OAK database setup helpers
 # ---------------------------------------------------------------------------
 
-_OAK_S3_BASE = 'https://s3.amazonaws.com/bbop-sqlite'
+# Where OAK publishes its SQLite databases (the bbop-sqlite S3 bucket is closed).
+# The site rejects Python's default User-Agent.
+OAK_DB_BASE = os.environ.get('OAKLIB_SEMSQL_SQLITE_URL_BASE', 'https://semanticsql.berkeleybop.io')
+OAK_DB_HEADERS = {'User-Agent': 'oaklib'}
 
 # Ontologies known to be unavailable on the bbop-sqlite S3 bucket.
 _OAK_S3_UNAVAILABLE = {
@@ -116,12 +119,12 @@ def ensure_oak_databases(schema_path: str) -> None:
     print()
 
     for name in missing:
-        gz_url = f'{_OAK_S3_BASE}/{name}.db.gz'
+        gz_url = f'{OAK_DB_BASE}/{name}.db.gz'
         db_path = os.path.join(oak_dir, f'{name}.db')
         gz_path = db_path + '.gz'
 
         try:
-            response = requests.get(gz_url, stream=True, timeout=120)
+            response = requests.get(gz_url, headers=OAK_DB_HEADERS, stream=True, timeout=120)
             response.raise_for_status()
             total_bytes = int(response.headers.get('content-length', 0))
 
@@ -847,6 +850,19 @@ class GroundingManager:
                         all_ids.update(ids)
                 if all_ids and not entity_id:
                     entity_id = next(iter(all_ids))  # primary id (first in set)
+
+            # An ontology without its lookup table would lose every entity:
+            # look for the exact name in its SQLite database instead.
+            if not entity_id and self.mode == 'exact':
+                for annotator in annotator_values:
+                    if not annotator.startswith("sqlite:obo:"):
+                        continue
+                    ontology_name = annotator.replace("sqlite:obo:", "")
+                    if self._load_lookup_table(ontology_name):
+                        continue
+                    entity_id = _ground_with_sqlite(entity_name, ontology_name)
+                    if entity_id:
+                        break
             
             if entity_id:
                 # Create grounded entity dict with all ids

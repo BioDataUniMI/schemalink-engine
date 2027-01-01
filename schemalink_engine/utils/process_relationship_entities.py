@@ -1,32 +1,9 @@
 import json
 import time
 from difflib import SequenceMatcher
-from openai import OpenAI
-from schemalink_engine.api_key_manager import APIKeyManager
+from schemalink_engine.llm import complete, relationship_model
 from schemalink_engine.utils.some_helper import get_class_info_for_prompt
 from schemalink_engine.utils import cli_progress
-
-# Initialize OpenAI client lazily
-client = None
-
-def get_openai_client():
-    global client
-    if client is None:
-        api_manager = APIKeyManager()
-        api_key = api_manager.get_api_key()
-        
-        if not api_key:
-            print("❌ No OpenAI API key found!")
-            print("💡 Set your API key using: schemalink api-key set <your-key>")
-            print("💡 Or set environment variable: export OPENAI_API_KEY=<your-key>")
-            exit(1)
-        
-        client = OpenAI(api_key=api_key)
-    return client
-
-def get_relationship_model() -> str:
-    """Return the model to use for relationship extraction."""
-    return APIKeyManager().get_relationship_model()
 
 import json
 
@@ -494,21 +471,20 @@ def call_gpt_for_relationship_extraction(
         if generate_prompts_only:
             continue  # 🚫 Do not call GPT in prompt-only mode
 
-        _re_model = get_relationship_model()
+        _re_model = relationship_model()
         print(f"TRACE:RE_START:{class_name}:{json.dumps({'model': _re_model})}")
         _re_t0 = time.perf_counter()
         _re_prompt_tokens = 0
         _re_completion_tokens = 0
         _final_relations = []
         try:
-            schema_response = get_openai_client().chat.completions.create(
+            schema_response = complete(
                 model=_re_model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                response_format=response_format,
-                temperature=0
+                response_format=response_format
             )
             _re_elapsed_ms = int((time.perf_counter() - _re_t0) * 1000)
             if schema_response.usage:
@@ -696,14 +672,13 @@ def call_gpt_for_relationship_extraction_without_dependencies(
             continue  # 🚫 Do not call GPT in prompt-only mode
 
         try:
-            schema_response = get_openai_client().chat.completions.create(
-                model=get_relationship_model(),
+            schema_response = complete(
+                model=relationship_model(),
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                response_format=response_format,
-                temperature=0
+                response_format=response_format
             )
             response_payload = json.loads(schema_response.choices[0].message.content)
             response_payload = _restore_missing_predicates(

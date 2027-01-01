@@ -1,27 +1,8 @@
 import os
 import json
 import re
-from openai import OpenAI
-from schemalink_engine.api_key_manager import APIKeyManager
+from schemalink_engine.llm import complete
 from schemalink_engine.utils import cli_progress
-
-# Initialize OpenAI client lazily
-client = None
-
-def get_openai_client():
-    global client
-    if client is None:
-        api_manager = APIKeyManager()
-        api_key = api_manager.get_api_key()
-        
-        if not api_key:
-            print("❌ No OpenAI API key found!")
-            print("💡 Set your API key using: schemalink api-key set <your-key>")
-            print("💡 Or set environment variable: export OPENAI_API_KEY=<your-key>")
-            exit(1)
-        
-        client = OpenAI(api_key=api_key)
-    return client
 
 # Load reference tables
 def load_reference_table(path):
@@ -320,14 +301,12 @@ def process_inherited_entity_classes(
 
         if schema_format:
             try:
-                schema_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                schema_response = complete(
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": schema_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": schema_format}
                 )
                 schema_response_json = json.loads(schema_response.choices[0].message.content)
                 extracted_labels = list(schema_response_json.values())[0]
@@ -392,14 +371,12 @@ def process_inherited_entity_classes(
             try:
                 # Replace the placeholder with actual extracted labels
                 full_attr_prompt = attribute_prompt.replace("{extracted_labels}", ', '.join(str(label) for label in extracted_labels))
-                attribute_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                attribute_response = complete(
                     messages=[
                         {"role": "system", "content": full_attr_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": attribute_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": attribute_format}
                 )
 
                 combined_responses[child_class]["attributeResponse"] = json.loads(attribute_response.choices[0].message.content)
@@ -561,14 +538,12 @@ def process_inherited_entity_classes_without_dep(
 
         if schema_format:
             try:
-                schema_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                schema_response = complete(
                     messages=[
                         {"role": "system", "content": final_schema_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": schema_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": schema_format}
                 )
                 schema_response_json = json.loads(schema_response.choices[0].message.content)
                 extracted_labels = list(schema_response_json.values())[0]
@@ -642,14 +617,12 @@ def process_inherited_entity_classes_without_dep(
                 
                 label_texts = [get_label_text(label) for label in extracted_labels]
                 full_attr_prompt = attribute_prompt.replace("{extracted_labels}", ', '.join(label_texts))
-                attribute_response = get_openai_client().chat.completions.create(
-                    model="gpt-4o-2024-08-06",
+                attribute_response = complete(
                     messages=[
                         {"role": "system", "content": full_attr_prompt},
                         {"role": "user", "content": f"Text:\n{text}"}
                     ],
-                    response_format={"type": "json_schema", "json_schema": attribute_format},
-                    temperature=0
+                    response_format={"type": "json_schema", "json_schema": attribute_format}
                 )
                 combined_responses[child_class]["attributeResponse"] = json.loads(attribute_response.choices[0].message.content)
             except Exception as e:
