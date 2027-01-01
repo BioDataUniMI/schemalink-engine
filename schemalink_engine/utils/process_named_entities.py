@@ -4,6 +4,7 @@ import re
 import os
 from schemalink_engine.llm import complete, selected_model
 from schemalink_engine.utils import cli_progress
+from schemalink_engine.utils.parallel import in_order, run_by_dependency
 
 def _get_lookup_path(filename):
     """Find a lookup table file without requiring it to exist."""
@@ -112,7 +113,7 @@ def process_named_entity_classes(
     curator_identity = schema.get("curator_identity", "an expert annotator")
     
     # Process each named entity class
-    for class_name, details in named_entity_classes.items():
+    def extract_class(class_name):
           class_info = schema["classes"].get(class_name, {})
 
           # Resolve abstract parent (if any) and inherit annotations from it
@@ -235,7 +236,7 @@ def process_named_entity_classes(
             else:
                 # No attribute prompts if no attributes
                 generated_prompts[class_name] = {"schema_prompt": schema_prompt}
-            continue  # ✅ Skip the rest of the loop for this class
+            return  # ✅ Skip the rest for this class
           if schema_response_format:
               _ne_model = selected_model()
               print(f"TRACE:NE_START:{_trace_key}:{json.dumps({'model': _ne_model})}")
@@ -350,7 +351,12 @@ def process_named_entity_classes(
                   generated_prompts[class_name] = {"schema_prompt": schema_prompt, "attribute_prompt": attribute_prompt}
           else:
               generated_prompts[class_name] = {"schema_prompt": schema_prompt}
-        
+
+    # These classes do not depend on each other
+    run_by_dependency(named_entity_classes, extract_class)
+    combined_responses = in_order(combined_responses, named_entity_classes)
+    generated_prompts = in_order(generated_prompts, named_entity_classes)
+
     # Save responses and prompts
     with open(output_responses_path, "w") as output_file:
         json.dump(combined_responses, output_file, indent=4)

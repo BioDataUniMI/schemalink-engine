@@ -58,6 +58,11 @@ The server uses the model named in each request (default `qwen3.5:35b`) for ever
 rejects unknown models. `ENGINE_HOST` and `ENGINE_PORT` change where it listens
 (default `0.0.0.0:15002`).
 
+Classes that do not depend on each other are extracted at the same time, up to
+`ENGINE_PARALLEL_REQUESTS` (default 4; 1 extracts them one by one). Inherited classes wait for
+their parent and relationships wait for all entities. To answer these requests together, Ollama
+needs `OLLAMA_NUM_PARALLEL=4`; otherwise it queues them and the extraction takes the same time.
+
 ---
 
 ## Quick Start

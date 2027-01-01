@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import sqlite3
+import threading
 import logging
 from difflib import SequenceMatcher
 from typing import Optional
@@ -195,7 +196,7 @@ except Exception as e:
 
 # Direct SQLite grounding — used when OAK is unavailable but .db files exist.
 # Queries rdfs_label_statement in OAK-format SQLite databases using built-in sqlite3.
-_SQLITE_DB_CACHE: dict = {}  # ontology_name -> sqlite3.Connection | None
+_SQLITE_DB_CACHE: dict = {}  # (thread, ontology_name) -> sqlite3.Connection | None
 
 def _get_sqlite_db_paths():
     """Return candidate directories containing OAK SQLite .db files."""
@@ -211,18 +212,20 @@ def _get_sqlite_db_paths():
 
 def _get_sqlite_conn(ontology_name: str):
     """Return a cached sqlite3.Connection for the given ontology, or None."""
-    if ontology_name in _SQLITE_DB_CACHE:
-        return _SQLITE_DB_CACHE[ontology_name]
+    # Classes are grounded in parallel: a connection for each thread
+    key = (threading.get_ident(), ontology_name)
+    if key in _SQLITE_DB_CACHE:
+        return _SQLITE_DB_CACHE[key]
     for d in _get_sqlite_db_paths():
         db_path = os.path.join(d, f"{ontology_name}.db")
         if os.path.exists(db_path):
             try:
                 conn = sqlite3.connect(db_path, check_same_thread=False)
-                _SQLITE_DB_CACHE[ontology_name] = conn
+                _SQLITE_DB_CACHE[key] = conn
                 return conn
             except Exception:
                 pass
-    _SQLITE_DB_CACHE[ontology_name] = None
+    _SQLITE_DB_CACHE[key] = None
     return None
 
 def _entity_name_variants(entity_name: str) -> list:
