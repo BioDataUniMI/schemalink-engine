@@ -25,3 +25,11 @@ def test_an_existing_lookup_table_has_the_last_word(tmp_path, monkeypatch):
     (tmp_path / "lookup_tables" / "toy.txt").write_text("cough\tTOY_2\n")
     found = manager(tmp_path, monkeypatch).ground_entities(["fever", "cough"], "sqlite:obo:toy")
     assert [entity["id"] for entity in found] == ["TOY_2"]
+
+
+def test_only_lowercase_prefixes_are_changed(tmp_path, monkeypatch):
+    found = manager(tmp_path, monkeypatch)
+    db = sqlite3.connect(tmp_path / "toy.db")
+    db.executemany("INSERT INTO statements VALUES (?, 'rdfs:label', ?)", [("NCBITaxon:9606", "human"), ("hgnc:1", "a1bg")])
+    db.commit()
+    assert [e["id"] for e in found.ground_entities(["human", "a1bg"], "sqlite:obo:toy")] == ["NCBITaxon:9606", "HGNC:1"]

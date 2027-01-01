@@ -294,7 +294,9 @@ def _ground_with_sqlite(entity_name: str, ontology_name: str) -> Optional[str]:
         raw_id = rows[0][0]
         if ":" in raw_id:
             prefix, local = raw_id.split(":", 1)
-            raw_id = f"{prefix.upper()}:{local}"
+            # Only fix all-lowercase prefixes: the ontology writes others, such as
+            # NCBITaxon, in mixed case
+            raw_id = f"{prefix.upper() if prefix.islower() else prefix}:{local}"
         return raw_id
     except Exception:
         return None

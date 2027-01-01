@@ -112,13 +112,16 @@ def _ensure_oak_dbs(schema_yaml: str) -> list[str]:
 
         gz_url = f'{OAK_DB_BASE}/{name}.db.gz'
         gz_path = db_path + '.gz'
+        part_path = db_path + '.part'
         try:
             messages.append(f'⬇️  Downloading OAK DB: {name}.db …')
             request_ = urllib.request.Request(gz_url, headers=OAK_DB_HEADERS)
             with urllib.request.urlopen(request_, timeout=120) as f_in, open(gz_path, 'wb') as f_out:
                 shutil.copyfileobj(f_in, f_out)
-            with gzip.open(gz_path, 'rb') as f_in, open(db_path, 'wb') as f_out:
+            with gzip.open(gz_path, 'rb') as f_in, open(part_path, 'wb') as f_out:
                 shutil.copyfileobj(f_in, f_out)
+            # Another request must never find half a database
+            os.replace(part_path, db_path)
             os.remove(gz_path)
             messages.append(f'✅ OAK DB ready: {name}.db')
         except Exception as exc:
@@ -127,7 +130,7 @@ def _ensure_oak_dbs(schema_yaml: str) -> list[str]:
                 f'grounding will be skipped for this ontology.'
             )
             # Clean up partial files
-            for p in (gz_path, db_path):
+            for p in (gz_path, part_path):
                 try:
                     if os.path.exists(p):
                         os.remove(p)

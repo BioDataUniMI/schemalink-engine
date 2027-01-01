@@ -50,7 +50,7 @@ schemalink api-key set sk-your-key-here
 
 ### Local Qwen models
 
-`qwen3.5:35b` and `qwen3.5:122b` run on an [Ollama](https://ollama.com) server and need no
+`qwen3.5:35b`, `qwen3.5:9b` and `qwen3.5:122b` run on an [Ollama](https://ollama.com) server and need no
 OpenAI key. Set `OLLAMA_BASE_URL` to the server root (default `http://127.0.0.1:11435`, the
 SSH tunnel described in the schemalink-api README).
 

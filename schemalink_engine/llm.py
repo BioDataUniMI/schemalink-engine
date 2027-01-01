@@ -10,7 +10,7 @@ from openai import OpenAI, OpenAIError
 
 from schemalink_engine.api_key_manager import APIKeyManager
 
-QWEN_MODELS = ("qwen3.5:35b", "qwen3.5:122b")
+QWEN_MODELS = ("qwen3.5:35b", "qwen3.5:9b", "qwen3.5:122b")
 # Long enough for a large model to be loaded into memory first
 QWEN_TIMEOUT_SECONDS = 600
 QWEN_MAX_TOKENS = 8192
