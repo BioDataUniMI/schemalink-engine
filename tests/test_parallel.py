@@ -140,3 +140,10 @@ def test_limit_and_circular_dependencies(monkeypatch):
     assert max(most) == 3 and sorted(done) == list("abcdefgh")
     monkeypatch.setenv("ENGINE_PARALLEL_REQUESTS", "many")
     assert parallel.max_requests() == parallel.DEFAULT_REQUESTS
+
+
+def test_graphs_are_drawn_only_when_requested(model, tmp_path):
+    found = extract(tmp_path, draw_graphs=False)
+    assert not list((tmp_path / "generated" / "graphs").iterdir())
+    assert extract(tmp_path) == found
+    assert len(list((tmp_path / "generated" / "graphs").iterdir())) == 3

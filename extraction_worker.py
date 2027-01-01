@@ -32,10 +32,6 @@ _workdir = os.getcwd()
 _project_root = os.path.dirname(os.path.abspath(__file__))
 os.chdir(_project_root)
 
-# Configure matplotlib to use non-GUI backend before any other import
-import matplotlib
-matplotlib.use('Agg')
-
 parser = argparse.ArgumentParser()
 parser.add_argument('schema_path')
 parser.add_argument('text_path')
@@ -68,4 +64,5 @@ run_extraction_pipeline(
     generate_prompts_only=False,
     json_schema=False,
     ground_entities=ground_entities,
+    draw_graphs=False,  # nobody sees them: this directory is deleted at the end
 )
