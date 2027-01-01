@@ -265,15 +265,20 @@ MIT License — see [LICENSE](LICENSE) for details.
 If you use SchemaLink in your research, please cite:
 
 ```bibtex
-@inproceedings{schemalinkIEengine2026,
-author={Emanuele Cavalleri, Ali Rastegar Mojarad, J. Harry Caufield, Justin T. Reese, Christopher J. Mungall, and Marco Mesiti},
-title = "{Schema-Driven Structured Information Extraction from Biomedical Literature via Large Language Models}", 
+@inproceedings{schemalink-engine,
+author = {Cavalleri, Emanuele and Rastegar Mojarad, Ali and Caufield, J. Harry and Reese, Justin and Mungall, Christopher J. and Mesiti, Marco},
+title = "{Schema-Driven Structured Information Extraction from Biomedical Literature via Large Language Models}",
 year = {2026},
+isbn = {9798400725395},
 publisher = {Association for Computing Machinery},
 address = {New York, NY, USA},
+url = {https://doi.org/10.1145/3799682.3840835},
+doi = {10.1145/3799682.3840835},
 booktitle = {Proceedings of the 35th ACM International Conference on Information and Knowledge Management},
+pages = {432–442},
+numpages = {11},
+keywords = {llm, entity and relation extraction, prompt engineering},
 location = {Rome, Italy},
-series = {CIKM '26},
-notes = {To appear.}
+series = {CIKM '26}
 }
 ```

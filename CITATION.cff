@@ -13,7 +13,6 @@ authors:
     given-names: Ali
     email: 4lirastegar4li@gmail.com
     affiliation: "Università degli Studi di Milano, AnacletoLAB"
-    orcid: ""
 version: "0.1.1"
 date-released: "2026-08-16"
 license: MIT
@@ -26,3 +25,36 @@ keywords:
   - ontology grounding
   - large language models
   - NLP
+preferred-citation:
+  type: conference-paper
+  title: "Schema-Driven Structured Information Extraction from Biomedical Literature via Large Language Models"
+  authors:
+    - family-names: Cavalleri
+      given-names: Emanuele
+    - family-names: Rastegar Mojarad
+      given-names: Ali
+    - family-names: Caufield
+      given-names: J. Harry
+    - family-names: Reese
+      given-names: Justin
+    - family-names: Mungall
+      given-names: Christopher J.
+    - family-names: Mesiti
+      given-names: Marco
+  year: 2026
+  isbn: "9798400725395"
+  doi: 10.1145/3799682.3840835
+  url: "https://doi.org/10.1145/3799682.3840835"
+  collection-title: "Proceedings of the 35th ACM International Conference on Information and Knowledge Management"
+  collection-type: proceedings
+  conference:
+    name: "CIKM '26"
+    city: Rome
+    country: IT
+  publisher:
+    name: Association for Computing Machinery
+    city: New York
+    region: NY
+    country: US
+  start: 432
+  end: 442
