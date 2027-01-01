@@ -44,6 +44,12 @@ _OAK_S3_UNAVAILABLE = {
 
 DEFAULT_MODEL = 'qwen3.5:35b'
 
+DOWNLOAD_DIRECTORIES = {
+    'generated/prompts': 'Prompts',
+    'generated/response_formats': 'Response Formats',
+    'output': 'Output',
+}
+
 
 def _get_oak_data_dir() -> str:
     """Return the directory where OAK stores its SQLite .db files."""
@@ -789,13 +795,7 @@ def list_files():
         files = []
         
         # Define the directories to scan
-        directories = [
-            ('generated/prompts', 'Prompts'),
-            ('generated/response_formats', 'Response Formats'),
-            ('output', 'Output')
-        ]
-        
-        for dir_path, dir_label in directories:
+        for dir_path, dir_label in DOWNLOAD_DIRECTORIES.items():
             if os.path.exists(dir_path):
                 for item in os.listdir(dir_path):
                     item_path = os.path.join(dir_path, item)
@@ -815,9 +815,13 @@ def list_files():
 
 @app.route('/engine/api/download/<path:filename>')
 def download_file(filename):
-    """Download a file"""
+    """Download one of the files listed by /engine/api/files, and nothing else"""
+    path = os.path.realpath(filename)
+    allowed = [os.path.realpath(directory) for directory in DOWNLOAD_DIRECTORIES]
+    if os.path.dirname(path) not in allowed or not os.path.isfile(path):
+        return jsonify({'error': 'File not found'}), 404
     try:
-        return send_file(filename, as_attachment=True)
+        return send_file(path, as_attachment=True)
     except Exception as e:
         return jsonify({'error': str(e)})
 
